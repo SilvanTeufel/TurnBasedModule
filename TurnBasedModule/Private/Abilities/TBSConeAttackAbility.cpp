@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Abilities/TBSConeAttackAbility.h"
+#include "TurnBasedModule.h" // LogTurnBasedModule
 #include "Abilities/TBSConeDecalActor.h"
 #include "Mass/TBSUnitFunctionLibrary.h"
 #include "Characters/Unit/UnitBase.h"
@@ -17,10 +18,15 @@ UTBSConeAttackAbility::UTBSConeAttackAbility()
 
 	// The unit turns to the cursor for as long as the ability is active (the base adds FMassRotateToMouseTag;
 	// the always-on rotate processor does the per-frame turning). Locking happens when the tag is removed in
-	// EndAbility. UnitAnimOnRotateFinished = Aim so the committed unit is left in the aim pose.
+	// EndAbility. UnitAnimOnRotateFinished leaves the committed unit in an attack pose.
 	bRotateUnitsToMouse = true;
 	bStopMovementOnActivation = true;
-	UnitAnimOnRotateFinished = UnitData::Aim;
+	// MUST be < 16: this value travels to clients through the 4-bit packed AnimState field
+	// (UnitReplicationPayload.h:52-53, Packed_AnimStateMask = 0x003C). UnitData::Aim is index 18 and
+	// truncates to 2 (EvasionChase) on the client, which has no animation row -> the client keeps the
+	// previous pose while FRunAnimationTag also excludes the unit from movement and transform sync.
+	// UnitData::Attack is index 14 and survives the wire intact.
+	UnitAnimOnRotateFinished = UnitData::Attack;
 
 	// Range 0 => the confirming left-click is accepted anywhere (FireMouseHitAbility does not cancel on
 	// click distance).
@@ -91,7 +97,7 @@ void UTBSConeAttackAbility::SpawnDecalMarker()
 
 	if (!ConeDecalMaterial)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("UTBSConeAttackAbility: ConeDecalMaterial is unset -> the cone field will fire but show no decal."));
+		UE_LOG(LogTurnBasedModule, Warning, TEXT("UTBSConeAttackAbility: ConeDecalMaterial is unset -> the cone field will fire but show no decal."));
 	}
 
 	ATBSConeDecalActor* Field = World->SpawnActorDeferred<ATBSConeDecalActor>(

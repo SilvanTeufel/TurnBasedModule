@@ -91,7 +91,9 @@ public:
 	int32 TurnCounter = 0;
 
 	// Max number of full rounds before the match is decided by score. 0 = unlimited.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "TBS")
+	// Server-authoritative and replicated: BlueprintReadOnly so a client Blueprint can't write a local
+	// value that never gets corrected (the server only replicates on change). Configure it on the GameMode.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "TBS")
 	int32 MaxTurns = 0;
 
 	// If true, the match auto-starts once the first participating player has logged in (good for
@@ -114,7 +116,8 @@ public:
 	// OnAITurnStarted fires so the AI orchestrator drives them). A human-less team is always AI
 	// regardless of this list — see IsAITeam(). Replicated so an owning client's IsMyTurn()/HUD gate
 	// (which reads IsAITeam for the LOCAL team) correctly disables commands during its AI turn.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "TBS")
+	// Server-authoritative and replicated -> BlueprintReadOnly (see MaxTurns). Configure it on the GameMode.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "TBS")
 	TArray<int32> ForcedAITeamIds;
 
 	// --- Replicated match result (single source of truth) ---

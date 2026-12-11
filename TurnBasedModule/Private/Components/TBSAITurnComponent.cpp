@@ -4,6 +4,7 @@
 #include "Components/TBSTurnGameStateComponent.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Characters/Unit/MassUnitBase.h" // FocusEntityTarget / EditUnitDetection are declared here
+#include "Mass/TBSUnitFunctionLibrary.h"
 #include "Core/UnitData.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -136,24 +137,20 @@ AUnitBase* UTBSAITurnComponent::FindNearestEnemy(const AUnitBase* Self) const
 	for (TActorIterator<AUnitBase> It(World); It; ++It)
 	{
 		AUnitBase* Other = *It;
-		if (!IsValid(Other) || Other == Self || Other->TeamId == MyTeamId)
+		if (Other == Self)
 		{
 			continue;
 		}
-		if (SpectatorTeamId >= 0 && Other->TeamId == SpectatorTeamId)
+		// Own team / allied teams / the neutral spectator team are all non-targets (shared predicate).
+		if (!UTBSUnitFunctionLibrary::IsHostileTeam(MyTeamId, AllyMask, Other, SpectatorTeamId))
 		{
-			continue; // never attack the neutral spectator team
+			continue;
 		}
 		if (Other->GetUnitState() == UnitData::Dead)
 		{
 			continue;
 		}
 		if (!bTargetEnemyBuildings && Other->bIsBuilding)
-		{
-			continue;
-		}
-		// Respect team alliances (guard the shift against out-of-range team IDs).
-		if (Other->TeamId >= 0 && Other->TeamId < 64 && (AllyMask & (1LL << Other->TeamId)) != 0)
 		{
 			continue;
 		}

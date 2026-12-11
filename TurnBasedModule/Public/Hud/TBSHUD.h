@@ -111,15 +111,40 @@ public:
 
 	// Shown when own units are selected but no target is marked yet.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TBS|HUD|Hint")
-	FString HintMarkTarget = TEXT("Rechtsklick auf Gegner: Ziel markieren");
+	FString HintMarkTarget = TEXT("Right-click an enemy to mark it as target");
 
 	// Shown when a target is marked and the selection is NOT yet attacking (press Space to strike).
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TBS|HUD|Hint")
-	FString HintPressSpaceToAttack = TEXT("Leertaste: Angriff auf markiertes Ziel");
+	FString HintPressSpaceToAttack = TEXT("Space: attack the marked target");
 
 	// Shown when the selection is currently attacking (press Space to call it off).
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TBS|HUD|Hint")
-	FString HintPressSpaceToStop = TEXT("Leertaste: Angriff stoppen");
+	FString HintPressSpaceToStop = TEXT("Space: stop attacking");
+
+	// Label prefixed to the health tag on the hovered unit's frame.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TBS|HUD|Hover")
+	FString HoverEnemyLabel = TEXT("Enemy");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TBS|HUD|Hover")
+	FString HoverFriendlyLabel = TEXT("Ally");
+
+	/**
+	 * Fixes the health-bar / selection STYLE on turn-locked units.
+	 *
+	 * RTSUnitTemplate decides which settings bucket a unit gets from `!Unit->CanMove`
+	 * (HUDBase.cpp:1741 for the bars, :1044 for the selection ring) -- i.e. it treats "cannot move" as
+	 * "is a building". Our turn lock sets exactly that flag (TBSUnitFunctionLibrary.cpp:145, and
+	 * TBSMovementBudgetProcessor.cpp:172 on budget depletion), so EVERY unit of an inactive team is drawn
+	 * with BuildingHealthBarSettings (default Style = Stacked) instead of Ground/FlyingHealthBarSettings.
+	 * The configured SemiCircle / SideBrackets then only ever appears on the team that is currently
+	 * active, which looks like "the setting only applies on one machine".
+	 *
+	 * With this on, CanMove is lent back to genuine NON-buildings for the duration of Super::DrawHUD()
+	 * and restored immediately afterwards, so the bucket is chosen by unit TYPE again. Turn off to keep
+	 * the stock behaviour (turn-locked units styled like buildings).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TBS|HUD")
+	bool bFixTurnLockBarStyle = true;
 
 protected:
 	// Draws the movement-budget bar for every visible own-team unit that carries a UTBSUnitComponent.
@@ -140,4 +165,12 @@ protected:
 	// Shared corner-bracket frame around a unit's projected screen box. Returns false if off-screen.
 	bool DrawUnitBracketFrame(class APlayerController* PC, AUnitBase* Unit, const FTBSHUDIconStyle& Style,
 		bool bDrawHealthTag, const FString& TagPrefix);
+
+	// --- Turn-lock style fix (see bFixTurnLockBarStyle) ---
+
+	// Units whose CanMove was temporarily lent back to true for the base draw. Always restored to false.
+	TArray<TWeakObjectPtr<AUnitBase>> LentCanMoveUnits;
+
+	void BeginLendCanMoveForBarStyle();
+	void EndLendCanMoveForBarStyle();
 };

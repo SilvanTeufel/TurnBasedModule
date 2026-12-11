@@ -118,4 +118,34 @@ public:
 	/** Sum of living units' current Health for a team (turn-limit score tiebreak). Authority side. */
 	UFUNCTION(BlueprintCallable, Category = "TBS|Units", meta = (WorldContext = "WorldContextObject"))
 	static float GetTeamTotalHealth(const UObject* WorldContextObject, int32 TeamId, bool bCountBuildings = false);
+
+	// --- Team / targeting predicates ---
+
+	/**
+	 * The single "may this unit be attacked or marked?" test. A unit is hostile only if it is on a
+	 * different team, is NOT in the asker's alliance mask, and is NOT on the neutral spectator team
+	 * (whose units stay frozen for the whole match and must never be shot at).
+	 *
+	 * Every targeting path — auto-attack cone, Tab-targeting, right-click marking, the built-in AI —
+	 * routes through here so alliances and the spectator team can never be treated inconsistently.
+	 * Pass SpectatorTeamId = -1 to disable the spectator exemption.
+	 */
+	UFUNCTION(BlueprintPure, Category = "TBS|Teams")
+	static bool IsHostileTeam(int32 MyTeamId, int64 MyAlliedTeamsMask, const AUnitBase* Other, int32 SpectatorTeamId);
+
+	/** SpectatorTeamId of the active turn director, or -1 if there is no turn director in this world. */
+	UFUNCTION(BlueprintPure, Category = "TBS|Teams", meta = (WorldContext = "WorldContextObject"))
+	static int32 GetSpectatorTeamId(const UObject* WorldContextObject);
+
+	/**
+	 * True only on machines where RTSUnitTemplate's client-side fog-of-war flags are actually computed.
+	 *
+	 * UUnitVisibilityProcessor runs with EProcessorExecutionFlags::Client | Standalone. A world's flags
+	 * come from UE::Mass::Utils::GetProcessorExecutionFlagsForWorld, which maps NM_ListenServer to
+	 * Client|Server -- so the processor runs on a listen-server host too, and only a DEDICATED server
+	 * leaves AUnitBase::IsVisibleEnemy / ::IsMyTeam at their `false` defaults. Gating UI on them there
+	 * would hide everything, so any fog check must be guarded by this first.
+	 */
+	UFUNCTION(BlueprintPure, Category = "TBS|Teams", meta = (WorldContext = "WorldContextObject"))
+	static bool IsFogVisibilityDataAvailable(const UObject* WorldContextObject);
 };
