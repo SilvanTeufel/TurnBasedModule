@@ -6,6 +6,7 @@
 #include "Characters/Unit/UnitBase.h"
 #include "GAS/AttributeSetBase.h"
 #include "Components/TBSUnitComponent.h"
+#include "Mass/TBSUnitFunctionLibrary.h"
 #include "Core/UnitData.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
@@ -15,9 +16,59 @@
 #include "CanvasItem.h"
 #include "Engine/Engine.h"
 
+void ATBSHUD::BeginLendCanMoveForBarStyle()
+{
+	LentCanMoveUnits.Reset();
+	if (!bFixTurnLockBarStyle)
+	{
+		return;
+	}
+
+	auto Lend = [this](const TArray<AUnitBase*>& Units)
+	{
+		for (AUnitBase* Unit : Units)
+		{
+			if (!IsValid(Unit) || Unit->CanMove)
+			{
+				continue;
+			}
+			// Genuine buildings / construction sites keep their own bucket. Both flags are constructor
+			// defaults of their classes, so they read identically on host and client.
+			if (Unit->bIsBuilding || Unit->bIsConstructionUnit)
+			{
+				continue;
+			}
+			Unit->CanMove = true;
+			LentCanMoveUnits.Add(Unit);
+		}
+	};
+
+	Lend(FriendlyUnits);
+	Lend(EnemyUnitBases);
+}
+
+void ATBSHUD::EndLendCanMoveForBarStyle()
+{
+	// We only ever lend units whose CanMove WAS false, so restoring to false is exact.
+	for (const TWeakObjectPtr<AUnitBase>& Weak : LentCanMoveUnits)
+	{
+		if (AUnitBase* Unit = Weak.Get())
+		{
+			Unit->CanMove = false;
+		}
+	}
+	LentCanMoveUnits.Reset();
+}
+
 void ATBSHUD::DrawHUD()
 {
+	// The base HUD picks the health-bar / selection settings bucket from !CanMove, which our turn lock
+	// also uses -- see bFixTurnLockBarStyle. Lend CanMove back to real non-buildings across the base draw
+	// and restore it immediately, so the bucket follows unit TYPE instead of the turn lock. The value is
+	// back to false long before the next replication flush, so nothing is ever serialised as true.
+	BeginLendCanMoveForBarStyle();
 	Super::DrawHUD();
+	EndLendCanMoveForBarStyle();
 
 	if (bDrawMovementBar)
 	{
@@ -128,9 +179,18 @@ void ATBSHUD::DrawMovementBudgetBars()
 
 		if (Pct > 0.f)
 		{
-			FCanvasTileItem FillItem(Pos, FVector2D(ProjectedSize * Pct, Thickness), FLinearColor(MovementBarColor));
-			FillItem.BlendMode = SE_BLEND_Translucent;
-			Canvas->DrawItem(FillItem);
+			// Use the same shared BarMaterial as the inherited health/shield/mana bars so the movement
+			// bar matches them (fill fraction in vertex alpha). Falls back to the flat tile when unset.
+			if (BarMaterial)
+			{
+				DrawMaterialBar(Pos, FVector2D(ProjectedSize, Thickness), Pct, FLinearColor(MovementBarColor), false);
+			}
+			else
+			{
+				FCanvasTileItem FillItem(Pos, FVector2D(ProjectedSize * Pct, Thickness), FLinearColor(MovementBarColor));
+				FillItem.BlendMode = SE_BLEND_Translucent;
+				Canvas->DrawItem(FillItem);
+			}
 		}
 	};
 
@@ -263,9 +323,9 @@ void ATBSHUD::DrawHoverMarker()
 
 	const bool bEnemy = !Hovered->IsMyTeam;
 
-	// FOG OF WAR: never reveal a hidden enemy through the hover frame. This is the exact predicate the
-	// unit itself uses to decide whether it (and its health bar) is drawn under fog.
-	if (bEnemy && !(!Hovered->EnableFog || Hovered->IsVisibleEnemy || Hovered->IsMyTeam))
+	// FOG OF WAR: never reveal a hidden enemy through the hover frame. Reuse the unit's own visibility
+	// predicate rather than re-deriving it, so stealth (bIsInvisible) is covered too.
+	if (UTBSUnitFunctionLibrary::IsFogVisibilityDataAvailable(this) && bEnemy && !Hovered->ComputeInherentVisibility())
 	{
 		return;
 	}
@@ -276,7 +336,7 @@ void ATBSHUD::DrawHoverMarker()
 		return;
 	}
 
-	DrawUnitBracketFrame(PC, Hovered, Style, /*bDrawHealthTag*/ true, bEnemy ? TEXT("Gegner") : TEXT("Verbuendet"));
+	DrawUnitBracketFrame(PC, Hovered, Style, /*bDrawHealthTag*/ true, bEnemy ? HoverEnemyLabel : HoverFriendlyLabel);
 }
 
 void ATBSHUD::DrawAimReticle()
@@ -292,6 +352,13 @@ void ATBSHUD::DrawAimReticle()
 	}
 	AUnitBase* Target = PC->AimedTarget;
 	if (!IsValid(Target) || Target->GetUnitState() == UnitData::Dead)
+	{
+		return;
+	}
+
+	// FOG OF WAR: the reticle is a bright, pulsing ground ring at the target's exact position. A marked
+	// enemy that walks back into the fog must not keep broadcasting where it is.
+	if (UTBSUnitFunctionLibrary::IsFogVisibilityDataAvailable(this) && !Target->IsMyTeam && !Target->ComputeInherentVisibility())
 	{
 		return;
 	}
