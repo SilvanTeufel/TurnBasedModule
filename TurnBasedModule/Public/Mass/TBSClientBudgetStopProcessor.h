@@ -4,6 +4,9 @@
 
 #include "CoreMinimal.h"
 #include "MassProcessor.h"
+// MassProcessor.h only forward-declares FMassEntityQuery; the by-value member below needs the
+// complete type. Do not rely on it arriving transitively -- it does not in a Shipping build.
+#include "MassEntityQuery.h"
 #include "TBSClientBudgetStopProcessor.generated.h"
 
 /**
