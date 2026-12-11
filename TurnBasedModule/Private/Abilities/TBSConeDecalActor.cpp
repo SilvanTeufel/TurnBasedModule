@@ -8,6 +8,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Characters/Unit/UnitBase.h"
+#include "Mass/TBSUnitFunctionLibrary.h"
 #include "Core/UnitData.h"
 #include "MassEntityManager.h"
 #include "MassEntityTypes.h"
@@ -251,6 +252,11 @@ void ATBSConeDecalActor::DetectConeTargets(TArray<AUnitBase*>& OutTargets) const
 	// and use the SAME [1,89] half-angle clamp as BuildDecal so the kill-zone never exceeds the visible cone.
 	const float CosHalfAngle = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(ConeHalfAngleDeg, 1.f, 89.f)));
 
+	// This field deals real damage without any further player confirmation, so it must honour the same
+	// alliance / spectator rules as every other targeting path (a bare TeamId compare shot allies and the
+	// frozen spectator team).
+	const int32 SpectatorTeamId = UTBSUnitFunctionLibrary::GetSpectatorTeamId(this);
+
 	for (TActorIterator<AUnitBase> It(World); It; ++It)
 	{
 		AUnitBase* U = *It;
@@ -258,9 +264,9 @@ void ATBSConeDecalActor::DetectConeTargets(TArray<AUnitBase*>& OutTargets) const
 		{
 			continue;
 		}
-		if (U->TeamId == Unit->TeamId) // enemies only
+		if (!UTBSUnitFunctionLibrary::IsHostileTeam(Unit->TeamId, Unit->AlliedTeamsMask, U, SpectatorTeamId))
 		{
-			continue;
+			continue; // own team / allied / neutral spectator
 		}
 		if (U->GetUnitState() == UnitData::Dead)
 		{

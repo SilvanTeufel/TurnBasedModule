@@ -4,6 +4,8 @@
 #include "Mass/TBSTurnFreezeFragment.h"
 #include "Mass/TBSMovementBudgetFragment.h"
 #include "Components/TBSUnitComponent.h"
+#include "Components/TBSTurnGameStateComponent.h"
+#include "Game/TBSGameState.h"
 #include "Characters/Unit/MassUnitBase.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Mass/UnitMassTag.h"
@@ -420,4 +422,73 @@ void UTBSUnitFunctionLibrary::ForceTeamIdleAndStop(const UObject* WorldContextOb
 
 		ForceUnitIdleAndStop(Unit);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Team / targeting predicates
+// ---------------------------------------------------------------------------------------------
+
+bool UTBSUnitFunctionLibrary::IsHostileTeam(int32 MyTeamId, int64 MyAlliedTeamsMask, const AUnitBase* Other, int32 SpectatorTeamId)
+{
+	if (!IsValid(Other))
+	{
+		return false;
+	}
+
+	const int32 OtherTeamId = Other->TeamId;
+
+	if (OtherTeamId == MyTeamId)
+	{
+		return false;
+	}
+
+	// The spectator team sits out the whole match with its units frozen; shooting at it is never intended.
+	if (SpectatorTeamId >= 0 && OtherTeamId == SpectatorTeamId)
+	{
+		return false;
+	}
+
+	// Allied teams are friendly. Guard the shift: TeamId is an arbitrary int32 and only bits 0..63 exist.
+	if (OtherTeamId >= 0 && OtherTeamId < 64 && (MyAlliedTeamsMask & (1LL << OtherTeamId)) != 0)
+	{
+		return false;
+	}
+
+	return true;
+}
+
+int32 UTBSUnitFunctionLibrary::GetSpectatorTeamId(const UObject* WorldContextObject)
+{
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull) : nullptr;
+	if (!World)
+	{
+		return -1;
+	}
+
+	if (const ATBSGameState* GS = World->GetGameState<ATBSGameState>())
+	{
+		if (const UTBSTurnGameStateComponent* TurnComp = GS->TurnGameStateComponent)
+		{
+			return TurnComp->SpectatorTeamId;
+		}
+	}
+
+	return -1;
+}
+
+bool UTBSUnitFunctionLibrary::IsFogVisibilityDataAvailable(const UObject* WorldContextObject)
+{
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull) : nullptr;
+	if (!World)
+	{
+		return false;
+	}
+
+	// UUnitVisibilityProcessor declares ExecutionFlags = Client | Standalone. A world's flags come from
+	// UE::Mass::Utils::GetProcessorExecutionFlagsForWorld (MassEntityUtils.cpp:16), which maps
+	// NM_ListenServer -> Client|Server, NM_Client -> Client, NM_Standalone -> Standalone,
+	// NM_DedicatedServer -> Server. The processor runs wherever those intersect, i.e. everywhere EXCEPT
+	// a dedicated server. So a listen-server host DOES have valid IsMyTeam / IsVisibleEnemy and must be
+	// fog-gated like any other viewer -- excluding it here would hand the host a wallhack.
+	return World->GetNetMode() != NM_DedicatedServer;
 }

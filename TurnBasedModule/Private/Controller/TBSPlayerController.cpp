@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Controller/TBSPlayerController.h"
+#include "TurnBasedModule.h" // LogTurnBasedModule
 #include "Game/TBSGameState.h"
 #include "Game/TBSGameMode.h"
 #include "Components/TBSTurnGameStateComponent.h"
@@ -188,11 +189,6 @@ void ATBSPlayerController::RequestSurrender()
 	{
 		Server_Surrender();
 	}
-}
-
-bool ATBSPlayerController::Server_Surrender_Validate()
-{
-	return true;
 }
 
 void ATBSPlayerController::Server_Surrender_Implementation()
@@ -651,6 +647,15 @@ void ATBSPlayerController::SetupInputComponent()
 			{
 				Subsystem->AddMappingContext(TBSTargetingContext, TBSTargetingContextPriority);
 			}
+			else
+			{
+				// Without the context, Tab-targeting and the Space attack confirm are silently dead —
+				// which looks like "the plugin doesn't work". Say so instead of failing quietly.
+				UE_LOG(LogTurnBasedModule, Warning,
+					TEXT("%s: TBSTargetingContext is unset. Tab-targeting and the Space attack confirm will not work. "
+						 "Set it to IMC_TBS_Targeting (or your own mapping context) on the PlayerController Blueprint."),
+					*GetName());
+			}
 		}
 	}
 
@@ -695,15 +700,23 @@ void ATBSPlayerController::OnTabTarget()
 	}
 	Ref /= SelCount;
 
+	const int32 SpectatorTeamId = UTBSUnitFunctionLibrary::GetSpectatorTeamId(this);
+	const bool bFogKnown = UTBSUnitFunctionLibrary::IsFogVisibilityDataAvailable(this);
+
 	TArray<AUnitBase*> Enemies;
 	for (TActorIterator<AUnitBase> It(World); It; ++It)
 	{
 		AUnitBase* U = *It;
-		if (!IsValid(U) || U->TeamId == SelectableTeamId)
+		if (!UTBSUnitFunctionLibrary::IsHostileTeam(SelectableTeamId, AlliedTeamsMask, U, SpectatorTeamId))
+		{
+			continue; // self / allied / spectator team
+		}
+		if (U->GetUnitState() == UnitData::Dead)
 		{
 			continue;
 		}
-		if (U->GetUnitState() == UnitData::Dead)
+		// Tab must not cycle onto enemies the fog is hiding — that would turn it into a wallhack.
+		if (bFogKnown && !U->ComputeInherentVisibility())
 		{
 			continue;
 		}
@@ -729,7 +742,12 @@ void ATBSPlayerController::OnTabTarget()
 void ATBSPlayerController::Server_SetAimedTarget_Implementation(AUnitBase* NewTarget)
 {
 	// Only enemies can be marked; anything else clears the mark. Server-authoritative -> replicates to the HUD.
-	if (IsValid(NewTarget) && NewTarget->TeamId != SelectableTeamId && NewTarget->GetUnitState() != UnitData::Dead)
+	// NOTE: deliberately no fog check here. IsVisibleEnemy / IsMyTeam are only computed by
+	// UUnitVisibilityProcessor on Client|Standalone, so on a dedicated server every unit would look
+	// invisible and marking would break entirely. The fog gate lives on the requesting client.
+	if (IsValid(NewTarget) && NewTarget->GetUnitState() != UnitData::Dead
+		&& UTBSUnitFunctionLibrary::IsHostileTeam(SelectableTeamId, AlliedTeamsMask, NewTarget,
+			UTBSUnitFunctionLibrary::GetSpectatorTeamId(this)))
 	{
 		AimedTarget = NewTarget;
 	}
@@ -873,7 +891,14 @@ void ATBSPlayerController::RightClickPressedMass()
 	{
 		if (AUnitBase* Hit = GetUnitFromHitResult(HitPawn))
 		{
-			if (Hit->TeamId != SelectableTeamId && Hit->GetUnitState() != UnitData::Dead)
+			// Allies / the neutral spectator team are NOT markable and must fall through to the base
+			// right-click (follow / move), otherwise right-clicking a friend becomes a dead click.
+			const bool bHostile = UTBSUnitFunctionLibrary::IsHostileTeam(
+				SelectableTeamId, AlliedTeamsMask, Hit, UTBSUnitFunctionLibrary::GetSpectatorTeamId(this));
+			// Don't let the mark reveal a fogged enemy: the ECC_Pawn trace still hits units the fog hides.
+			const bool bVisible = !UTBSUnitFunctionLibrary::IsFogVisibilityDataAvailable(this)
+				|| Hit->ComputeInherentVisibility();
+			if (bHostile && bVisible && Hit->GetUnitState() != UnitData::Dead)
 			{
 				Server_SetAimedTarget(Hit);
 				return; // marked -> suppress the default right-click action

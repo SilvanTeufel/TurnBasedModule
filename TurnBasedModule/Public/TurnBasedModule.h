@@ -2,7 +2,11 @@
 
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Modules/ModuleManager.h"
+
+class AActor;
+class UScriptStruct;
 
 // Dedicated log category so the plugin's output is attributable/filterable instead of using the
 // engine-generic LogTemp catch-all.

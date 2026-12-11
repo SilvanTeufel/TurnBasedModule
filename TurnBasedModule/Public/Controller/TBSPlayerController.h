@@ -48,8 +48,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "TBS")
 	void RequestSurrender();
 
-	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_Surrender();
+	// KEINE eigene UFUNCTION()-Zeile: Server_Surrender ist bereits in AControllerBase als
+	// UFUNCTION(Server, Reliable, BlueprintCallable) deklariert. Eine zweite Deklaration bricht
+	// den Build ("Override of UFUNCTION 'Server_Surrender' ... cannot have a UFUNCTION()
+	// declaration above it"). Der rundenbasierte Ablauf haengt sich stattdessen in die von UHT
+	// erzeugte _Implementation. Die Basis hat kein WithValidation, also entfaellt _Validate.
+	virtual void Server_Surrender_Implementation() override;
 
 	// --- HUD ---
 
