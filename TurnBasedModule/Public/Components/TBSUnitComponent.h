@@ -37,7 +37,9 @@ public:
 	// Max distance this unit can travel per turn (Unreal units). Replicated so clients use the correct
 	// denominator. Tune per-unit here or in the unit Blueprint; the value is synced onto the Mass budget
 	// fragment each server tick.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "TBS")
+	// BlueprintReadOnly at runtime because it is replicated from the server: a client-side write would
+	// stick forever (the server only re-sends on change). Use SetMaxMovementBudget() to change it.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "TBS", meta = (ClampMin = "0.0"))
 	float MaxMovementBudget = 4000.0f;
 
 	// Budget (Unreal units) spent per autoattack. Synced onto the Mass budget fragment. 0 = attacks are
@@ -84,6 +86,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "TBS")
 	float GetMaxMovementBudget() const { return MaxMovementBudget; }
 
+	/**
+	 * Changes this unit's per-turn movement allowance (for buffs/debuffs/upgrades). Authority only —
+	 * the new value replicates to clients. Clamped at 0. The Mass budget fragment picks the new maximum
+	 * up on the next server tick; the remaining budget for the CURRENT turn is left untouched.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TBS")
+	void SetMaxMovementBudget(float NewMaxMovementBudget);
+
 	// Remaining budget as a 0..1 fraction, safe against a zero max.
 	UFUNCTION(BlueprintPure, Category = "TBS")
 	float GetMovementBudgetPercent() const;
@@ -91,6 +101,28 @@ public:
 	// True once the unit has no movement budget left this turn.
 	UFUNCTION(BlueprintPure, Category = "TBS")
 	bool IsMovementBudgetDepleted() const { return CurrentMovementBudget <= 0.0f; }
+
+	// --- Overwatch (reaction fire during the OTHER teams' turns) ---
+
+	// True while this unit is holding fire. Replicated so the HUD can draw an overwatch marker.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "TBS|Overwatch")
+	bool bOverwatchArmed = false;
+
+	UFUNCTION(BlueprintPure, Category = "TBS|Overwatch")
+	bool IsOverwatchArmed() const { return bOverwatchArmed; }
+
+	/**
+	 * Arms reaction fire. Authority only. While armed, and only while it is NOT this unit's team's turn,
+	 * the unit shoots the nearest visible hostile that comes within InRange, at most once every
+	 * InShotInterval seconds and at most InShots times. Disarms itself when the shots run out or when its
+	 * own team's turn comes round again. Called by UTBSOverwatchAbility.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TBS|Overwatch")
+	void ArmOverwatch(float InRange, int32 InShots, float InShotInterval);
+
+	/** Cancels reaction fire. Authority only. */
+	UFUNCTION(BlueprintCallable, Category = "TBS|Overwatch")
+	void DisarmOverwatch();
 
 protected:
 	UPROPERTY(Transient)
@@ -101,4 +133,16 @@ private:
 	bool bBudgetInitialized = false;
 
 	void CreateWorldStatusWidget();
+
+	// --- Overwatch runtime state (server only; only bOverwatchArmed is replicated) ---
+	float OverwatchRange = 0.f;
+	int32 OverwatchShotsRemaining = 0;
+	float OverwatchShotInterval = 0.75f;
+	float OverwatchCooldown = 0.f;
+	// The turn counter at arming time, so we can disarm when the owner's own turn comes round again
+	// rather than firing during it.
+	int32 OverwatchArmedOnTurn = -1;
+
+	/** Per-tick reaction-fire evaluation. Authority only, no-op unless armed. */
+	void TickOverwatch(float DeltaTime);
 };
